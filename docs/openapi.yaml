@@ -1,0 +1,1062 @@
+openapi: 3.0.3
+info:
+  title: SmartFind API
+  version: 1.0.0
+  description: >
+    REST API contract for SmartFind — AI-Powered Campus Lost & Found System.
+    Shared contract between Developer A (Backend + AI/ML) and Developer B (Frontend).
+
+servers:
+  - url: /api/v1
+    description: Express API v1 base path
+
+tags:
+  - name: Health
+  - name: Auth
+  - name: Reports
+  - name: ReportImages
+  - name: Matching
+  - name: Claims
+  - name: Handover
+  - name: Notifications
+  - name: Admin
+
+components:
+  securitySchemes:
+    sessionCookie:
+      type: apiKey
+      in: cookie
+      name: smartfind_sid
+
+  schemas:
+    ErrorResponse:
+      type: object
+      required: [success, error]
+      properties:
+        success:
+          type: boolean
+          enum: [false]
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code:
+              type: string
+              example: VALIDATION_ERROR
+            message:
+              type: string
+            details:
+              nullable: true
+
+    PaginationMeta:
+      type: object
+      required: [page, limit, total, totalPages]
+      properties:
+        page:
+          type: integer
+          minimum: 1
+        limit:
+          type: integer
+          minimum: 1
+        total:
+          type: integer
+          minimum: 0
+        totalPages:
+          type: integer
+          minimum: 0
+
+    UserRole:
+      type: string
+      enum: [STUDENT, ADMIN]
+
+    ReportType:
+      type: string
+      enum: [LOST, FOUND]
+
+    ItemCategory:
+      type: string
+      enum:
+        - ELECTRONICS
+        - ID_CARDS
+        - WALLETS
+        - KEYS
+        - BAGS
+        - BOOKS
+        - CLOTHING
+        - ACCESSORIES
+        - OTHER
+
+    ReportStatus:
+      type: string
+      enum: [ACTIVE, RESOLVED, WITHDRAWN]
+
+    ClaimStatus:
+      type: string
+      enum: [PENDING, MORE_INFO_NEEDED, APPROVED, REJECTED, WITHDRAWN]
+
+    HandoverStatus:
+      type: string
+      enum: [PENDING, COMPLETED, EXPIRED, LOCKED]
+
+    NotificationType:
+      type: string
+      enum:
+        - MATCH_FOUND
+        - CLAIM_SUBMITTED
+        - CLAIM_MORE_INFO
+        - CLAIM_APPROVED
+        - CLAIM_REJECTED
+        - HANDOVER_COMPLETED
+
+    User:
+      type: object
+      required: [id, email, name, role, createdAt]
+      properties:
+        id:
+          type: string
+          format: uuid
+        email:
+          type: string
+          format: email
+        name:
+          type: string
+        campusId:
+          type: string
+          nullable: true
+        role:
+          $ref: '#/components/schemas/UserRole'
+        createdAt:
+          type: string
+          format: date-time
+
+    ItemImage:
+      type: object
+      required: [id, reportId, storagePath, mimeType, sizeBytes, sortOrder, createdAt]
+      properties:
+        id:
+          type: string
+          format: uuid
+        reportId:
+          type: string
+          format: uuid
+        storagePath:
+          type: string
+        publicUrl:
+          type: string
+          nullable: true
+        mimeType:
+          type: string
+        sizeBytes:
+          type: integer
+        sortOrder:
+          type: integer
+        createdAt:
+          type: string
+          format: date-time
+
+    ItemReport:
+      type: object
+      required: [id, type, title, description, category, location, occurredAt, status, authorId, createdAt, updatedAt]
+      properties:
+        id:
+          type: string
+          format: uuid
+        type:
+          $ref: '#/components/schemas/ReportType'
+        title:
+          type: string
+        description:
+          type: string
+        privateDetails:
+          type: string
+          nullable: true
+          description: Included only for report author or ADMIN.
+        category:
+          $ref: '#/components/schemas/ItemCategory'
+        location:
+          type: string
+        occurredAt:
+          type: string
+          format: date-time
+        status:
+          $ref: '#/components/schemas/ReportStatus'
+        authorId:
+          type: string
+          format: uuid
+        authorName:
+          type: string
+        images:
+          type: array
+          items:
+            $ref: '#/components/schemas/ItemImage'
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+
+    MatchCandidate:
+      type: object
+      required:
+        - id
+        - sourceReportId
+        - targetReportId
+        - semanticScore
+        - categoryScore
+        - locationScore
+        - dateScore
+        - totalScore
+        - modelVersion
+        - status
+      properties:
+        id:
+          type: string
+          format: uuid
+        sourceReportId:
+          type: string
+          format: uuid
+        targetReportId:
+          type: string
+          format: uuid
+        semanticScore:
+          type: number
+          format: float
+        categoryScore:
+          type: number
+          format: float
+        locationScore:
+          type: number
+          format: float
+        dateScore:
+          type: number
+          format: float
+        totalScore:
+          type: number
+          format: float
+          description: Composite heuristic ranking score (not a probability of ownership).
+        modelVersion:
+          type: string
+        status:
+          type: string
+          enum: [SUGGESTED, DISMISSED, CLAIMED]
+        targetReport:
+          $ref: '#/components/schemas/ItemReport'
+
+    OwnershipClaim:
+      type: object
+      required: [id, reportId, claimantId, privateProof, status, createdAt, updatedAt]
+      properties:
+        id:
+          type: string
+          format: uuid
+        reportId:
+          type: string
+          format: uuid
+        claimantId:
+          type: string
+          format: uuid
+        lostReportId:
+          type: string
+          format: uuid
+          nullable: true
+        privateProof:
+          type: string
+        supportingEvidence:
+          type: string
+          nullable: true
+        requestedInfoPrompt:
+          type: string
+          nullable: true
+        additionalDetails:
+          type: string
+          nullable: true
+        status:
+          $ref: '#/components/schemas/ClaimStatus'
+        reviewedById:
+          type: string
+          format: uuid
+          nullable: true
+        reviewNotes:
+          type: string
+          nullable: true
+        reviewedAt:
+          type: string
+          format: date-time
+          nullable: true
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+
+    Handover:
+      type: object
+      required: [id, claimId, reportId, expiresAt, attemptCount, maxAttempts, status, initiatedById, createdAt]
+      properties:
+        id:
+          type: string
+          format: uuid
+        claimId:
+          type: string
+          format: uuid
+        reportId:
+          type: string
+          format: uuid
+        expiresAt:
+          type: string
+          format: date-time
+        attemptCount:
+          type: integer
+        maxAttempts:
+          type: integer
+        status:
+          $ref: '#/components/schemas/HandoverStatus'
+        initiatedById:
+          type: string
+          format: uuid
+        verifiedById:
+          type: string
+          format: uuid
+          nullable: true
+        completedAt:
+          type: string
+          format: date-time
+          nullable: true
+        createdAt:
+          type: string
+          format: date-time
+
+    Notification:
+      type: object
+      required: [id, userId, type, title, message, isRead, createdAt]
+      properties:
+        id:
+          type: string
+          format: uuid
+        userId:
+          type: string
+          format: uuid
+        type:
+          $ref: '#/components/schemas/NotificationType'
+        title:
+          type: string
+        message:
+          type: string
+        relatedReportId:
+          type: string
+          format: uuid
+          nullable: true
+        relatedClaimId:
+          type: string
+          format: uuid
+          nullable: true
+        isRead:
+          type: boolean
+        readAt:
+          type: string
+          format: date-time
+          nullable: true
+        createdAt:
+          type: string
+          format: date-time
+
+  responses:
+    BadRequest:
+      description: Validation or malformed request error
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    Unauthorized:
+      description: Authentication required
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    Forbidden:
+      description: Insufficient permissions
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    NotFound:
+      description: Resource not found
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+
+paths:
+  /health:
+    get:
+      tags: [Health]
+      summary: Service health check
+      responses:
+        '200':
+          description: Backend status and dependency health
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [success, data]
+                properties:
+                  success:
+                    type: boolean
+                    enum: [true]
+                  data:
+                    type: object
+                    required: [status, service, timestamp, dependencies]
+                    properties:
+                      status:
+                        type: string
+                        enum: [ok, degraded]
+                      service:
+                        type: string
+                      timestamp:
+                        type: string
+                        format: date-time
+                      dependencies:
+                        type: object
+                        properties:
+                          database:
+                            type: string
+                            enum: [up, down, unconfigured]
+                          aiService:
+                            type: string
+                            enum: [up, down]
+
+  /auth/register:
+    post:
+      tags: [Auth]
+      summary: Register a new student account (role is always STUDENT)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, name, password]
+              properties:
+                email:
+                  type: string
+                  format: email
+                name:
+                  type: string
+                  minLength: 2
+                  maxLength: 100
+                campusId:
+                  type: string
+                  maxLength: 50
+                password:
+                  type: string
+                  minLength: 8
+                  maxLength: 128
+      responses:
+        '201':
+          description: Account created and session cookie set
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '409':
+          description: Email already registered
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /auth/login:
+    post:
+      tags: [Auth]
+      summary: Login with email and password
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, password]
+              properties:
+                email:
+                  type: string
+                  format: email
+                password:
+                  type: string
+      responses:
+        '200':
+          description: Authenticated and session cookie set
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /auth/logout:
+    post:
+      tags: [Auth]
+      summary: Invalidate current session and clear cookie
+      security:
+        - sessionCookie: []
+      responses:
+        '200':
+          description: Logged out
+
+  /auth/me:
+    get:
+      tags: [Auth]
+      summary: Get current authenticated user
+      security:
+        - sessionCookie: []
+      responses:
+        '200':
+          description: Current user profile
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /reports:
+    get:
+      tags: [Reports]
+      summary: Browse and search item reports
+      parameters:
+        - name: q
+          in: query
+          schema:
+            type: string
+        - name: type
+          in: query
+          schema:
+            $ref: '#/components/schemas/ReportType'
+        - name: category
+          in: query
+          schema:
+            $ref: '#/components/schemas/ItemCategory'
+        - name: location
+          in: query
+          schema:
+            type: string
+        - name: status
+          in: query
+          schema:
+            $ref: '#/components/schemas/ReportStatus'
+        - name: dateFrom
+          in: query
+          schema:
+            type: string
+            format: date-time
+        - name: dateTo
+          in: query
+          schema:
+            type: string
+            format: date-time
+        - name: mine
+          in: query
+          schema:
+            type: boolean
+        - name: page
+          in: query
+          schema:
+            type: integer
+            default: 1
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            default: 12
+            maximum: 50
+      responses:
+        '200':
+          description: Paginated list of reports
+    post:
+      tags: [Reports]
+      summary: Create a lost or found item report
+      security:
+        - sessionCookie: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [type, title, description, category, location, occurredAt]
+              properties:
+                type:
+                  $ref: '#/components/schemas/ReportType'
+                title:
+                  type: string
+                  minLength: 3
+                  maxLength: 140
+                description:
+                  type: string
+                  minLength: 10
+                  maxLength: 2000
+                privateDetails:
+                  type: string
+                  maxLength: 1000
+                category:
+                  $ref: '#/components/schemas/ItemCategory'
+                location:
+                  type: string
+                  minLength: 2
+                  maxLength: 140
+                occurredAt:
+                  type: string
+                  format: date-time
+      responses:
+        '201':
+          description: Report created
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /reports/{id}:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+    get:
+      tags: [Reports]
+      summary: Get single report details (privateDetails omitted unless author or ADMIN)
+      responses:
+        '200':
+          description: Report detail
+        '404':
+          $ref: '#/components/responses/NotFound'
+    patch:
+      tags: [Reports]
+      summary: Edit own report (or ADMIN)
+      security:
+        - sessionCookie: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                title:
+                  type: string
+                description:
+                  type: string
+                privateDetails:
+                  type: string
+                  nullable: true
+                category:
+                  $ref: '#/components/schemas/ItemCategory'
+                location:
+                  type: string
+                occurredAt:
+                  type: string
+                  format: date-time
+      responses:
+        '200':
+          description: Updated report
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    delete:
+      tags: [Reports]
+      summary: Withdraw own report (sets status to WITHDRAWN)
+      security:
+        - sessionCookie: []
+      responses:
+        '200':
+          description: Report withdrawn
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /reports/{id}/images/upload-url:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+    post:
+      tags: [ReportImages]
+      summary: Request signed Supabase Storage upload URL (max 3 images per report)
+      security:
+        - sessionCookie: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [fileName, mimeType, sizeBytes]
+              properties:
+                fileName:
+                  type: string
+                mimeType:
+                  type: string
+                  enum: [image/jpeg, image/png, image/webp]
+                sizeBytes:
+                  type: integer
+                  maximum: 5242880
+      responses:
+        '200':
+          description: Signed upload URL and storagePath
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /reports/{id}/images:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+    post:
+      tags: [ReportImages]
+      summary: Register uploaded image on report (max 3 images)
+      security:
+        - sessionCookie: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [storagePath, mimeType, sizeBytes]
+              properties:
+                storagePath:
+                  type: string
+                publicUrl:
+                  type: string
+                mimeType:
+                  type: string
+                  enum: [image/jpeg, image/png, image/webp]
+                sizeBytes:
+                  type: integer
+                  maximum: 5242880
+      responses:
+        '201':
+          description: Image attached to report
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /reports/{id}/images/{imageId}:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: imageId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+    delete:
+      tags: [ReportImages]
+      summary: Remove an image from own report
+      security:
+        - sessionCookie: []
+      responses:
+        '200':
+          description: Image deleted
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /reports/{id}/matches:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+    get:
+      tags: [Matching]
+      summary: Get ranked AI match candidates for a report
+      security:
+        - sessionCookie: []
+      responses:
+        '200':
+          description: List of ranked match candidates
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /reports/{id}/matches/refresh:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+    post:
+      tags: [Matching]
+      summary: Recompute AI semantic matches for a report
+      security:
+        - sessionCookie: []
+      responses:
+        '200':
+          description: Refreshed match candidates
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '503':
+          description: AI service unavailable
+
+  /reports/{id}/claims:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+    post:
+      tags: [Claims]
+      summary: Submit an ownership claim against a FOUND report
+      security:
+        - sessionCookie: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [privateProof]
+              properties:
+                privateProof:
+                  type: string
+                  minLength: 10
+                  maxLength: 2000
+                supportingEvidence:
+                  type: string
+                  maxLength: 2000
+                lostReportId:
+                  type: string
+                  format: uuid
+      responses:
+        '201':
+          description: Claim submitted
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /claims/me:
+    get:
+      tags: [Claims]
+      summary: List claims submitted by me or against my found reports
+      security:
+        - sessionCookie: []
+      responses:
+        '200':
+          description: User's claims
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /claims/{id}:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+    get:
+      tags: [Claims]
+      summary: Get claim details (authorized participants or ADMIN only)
+      security:
+        - sessionCookie: []
+      responses:
+        '200':
+          description: Claim details
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /claims/{id}/review:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+    patch:
+      tags: [Claims]
+      summary: Review a claim (finder or ADMIN)
+      security:
+        - sessionCookie: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [decision]
+              properties:
+                decision:
+                  type: string
+                  enum: [APPROVE, REJECT, REQUEST_MORE_INFO]
+                reviewNotes:
+                  type: string
+                  maxLength: 1000
+                requestedInfoPrompt:
+                  type: string
+                  maxLength: 1000
+      responses:
+        '200':
+          description: Claim updated
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /claims/{id}/handover:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+    post:
+      tags: [Handover]
+      summary: Initiate handover session and generate 10-minute OTP
+      security:
+        - sessionCookie: []
+      responses:
+        '201':
+          description: Handover session created with one-time OTP
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /handovers/{id}/verify:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+    post:
+      tags: [Handover]
+      summary: Verify OTP and atomically complete handover
+      security:
+        - sessionCookie: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [otp]
+              properties:
+                otp:
+                  type: string
+                  minLength: 6
+                  maxLength: 12
+      responses:
+        '200':
+          description: Handover completed and report(s) resolved
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /notifications:
+    get:
+      tags: [Notifications]
+      summary: List current user's notifications
+      security:
+        - sessionCookie: []
+      responses:
+        '200':
+          description: User notifications
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /notifications/{id}/read:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+    patch:
+      tags: [Notifications]
+      summary: Mark a notification as read
+      security:
+        - sessionCookie: []
+      responses:
+        '200':
+          description: Marked as read
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /notifications/read-all:
+    patch:
+      tags: [Notifications]
+      summary: Mark all notifications as read
+      security:
+        - sessionCookie: []
+      responses:
+        '200':
+          description: All notifications marked as read
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /admin/reports:
+    get:
+      tags: [Admin]
+      summary: Admin list of all reports
+      security:
+        - sessionCookie: []
+      responses:
+        '200':
+          description: All reports
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /admin/claims:
+    get:
+      tags: [Admin]
+      summary: Admin list of all claims
+      security:
+        - sessionCookie: []
+      responses:
+        '200':
+          description: All claims
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+

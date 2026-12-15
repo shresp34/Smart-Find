@@ -1,0 +1,267 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum UserRole {
+  STUDENT
+  ADMIN
+}
+
+enum ReportType {
+  LOST
+  FOUND
+}
+
+enum ItemCategory {
+  ELECTRONICS
+  ID_CARDS
+  WALLETS
+  KEYS
+  BAGS
+  BOOKS
+  CLOTHING
+  ACCESSORIES
+  OTHER
+}
+
+enum ReportStatus {
+  ACTIVE
+  RESOLVED
+  WITHDRAWN
+}
+
+enum MatchStatus {
+  SUGGESTED
+  DISMISSED
+  CLAIMED
+}
+
+enum ClaimStatus {
+  PENDING
+  MORE_INFO_NEEDED
+  APPROVED
+  REJECTED
+  WITHDRAWN
+}
+
+enum HandoverStatus {
+  PENDING
+  COMPLETED
+  EXPIRED
+  LOCKED
+}
+
+enum NotificationType {
+  MATCH_FOUND
+  CLAIM_SUBMITTED
+  CLAIM_MORE_INFO
+  CLAIM_APPROVED
+  CLAIM_REJECTED
+  HANDOVER_COMPLETED
+}
+
+model User {
+  id           String   @id @default(uuid())
+  email        String   @unique
+  name         String
+  campusId     String?
+  passwordHash String
+  role         UserRole @default(STUDENT)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  sessions           Session[]
+  reports            ItemReport[]
+  claimsSubmitted    OwnershipClaim[] @relation("ClaimantClaims")
+  claimsReviewed     OwnershipClaim[] @relation("ReviewerClaims")
+  handoversInitiated Handover[]       @relation("HandoverInitiator")
+  handoversVerified  Handover[]       @relation("HandoverVerifier")
+  notifications      Notification[]
+  auditLogs          AuditLog[]
+
+  @@index([role])
+}
+
+model Session {
+  id        String   @id @default(uuid())
+  tokenHash String   @unique
+  userId    String
+  expiresAt DateTime
+  userAgent String?
+  ipAddress String?
+  createdAt DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([expiresAt])
+}
+
+model ItemReport {
+  id             String       @id @default(uuid())
+  type           ReportType
+  title          String
+  description    String
+  privateDetails String?
+  category       ItemCategory
+  location       String
+  occurredAt     DateTime
+  status         ReportStatus @default(ACTIVE)
+  authorId       String
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+
+  author         User             @relation(fields: [authorId], references: [id], onDelete: Cascade)
+  images         ItemImage[]
+  embedding      ItemEmbedding?
+  sourceMatches  MatchCandidate[] @relation("SourceMatches")
+  targetMatches  MatchCandidate[] @relation("TargetMatches")
+  claimsReceived OwnershipClaim[] @relation("FoundReportClaims")
+  claimsLinked   OwnershipClaim[] @relation("LostReportClaims")
+  handovers      Handover[]
+
+  @@index([type, status])
+  @@index([category, status])
+  @@index([authorId])
+  @@index([occurredAt])
+  @@index([createdAt])
+}
+
+model ItemImage {
+  id          String   @id @default(uuid())
+  reportId    String
+  storagePath String   @unique
+  publicUrl   String?
+  mimeType    String
+  sizeBytes   Int
+  sortOrder   Int      @default(0)
+  createdAt   DateTime @default(now())
+
+  report ItemReport @relation(fields: [reportId], references: [id], onDelete: Cascade)
+
+  @@index([reportId, sortOrder])
+}
+
+model ItemEmbedding {
+  id             String   @id @default(uuid())
+  reportId       String   @unique
+  modelVersion   String
+  normalizedText String
+  embedding      Float[]
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  report ItemReport @relation(fields: [reportId], references: [id], onDelete: Cascade)
+
+  @@index([modelVersion])
+}
+
+model MatchCandidate {
+  id             String      @id @default(uuid())
+  sourceReportId String
+  targetReportId String
+  semanticScore  Float
+  categoryScore  Float
+  locationScore  Float
+  dateScore      Float
+  totalScore     Float
+  modelVersion   String
+  status         MatchStatus @default(SUGGESTED)
+  createdAt      DateTime    @default(now())
+  updatedAt      DateTime    @updatedAt
+
+  sourceReport ItemReport @relation("SourceMatches", fields: [sourceReportId], references: [id], onDelete: Cascade)
+  targetReport ItemReport @relation("TargetMatches", fields: [targetReportId], references: [id], onDelete: Cascade)
+
+  @@unique([sourceReportId, targetReportId])
+  @@index([sourceReportId, totalScore])
+  @@index([targetReportId])
+}
+
+model OwnershipClaim {
+  id                  String      @id @default(uuid())
+  reportId            String
+  claimantId          String
+  lostReportId        String?
+  privateProof        String
+  supportingEvidence  String?
+  requestedInfoPrompt String?
+  additionalDetails   String?
+  status              ClaimStatus @default(PENDING)
+  reviewedById        String?
+  reviewNotes         String?
+  reviewedAt          DateTime?
+  createdAt           DateTime    @default(now())
+  updatedAt           DateTime    @updatedAt
+
+  report     ItemReport  @relation("FoundReportClaims", fields: [reportId], references: [id], onDelete: Cascade)
+  claimant   User        @relation("ClaimantClaims", fields: [claimantId], references: [id], onDelete: Cascade)
+  lostReport ItemReport? @relation("LostReportClaims", fields: [lostReportId], references: [id], onDelete: SetNull)
+  reviewedBy User?       @relation("ReviewerClaims", fields: [reviewedById], references: [id], onDelete: SetNull)
+  handover   Handover?
+
+  @@index([reportId, status])
+  @@index([claimantId, status])
+}
+
+model Handover {
+  id            String         @id @default(uuid())
+  claimId       String         @unique
+  reportId      String
+  otpHash       String
+  expiresAt     DateTime
+  attemptCount  Int            @default(0)
+  maxAttempts   Int            @default(5)
+  status        HandoverStatus @default(PENDING)
+  initiatedById String
+  verifiedById  String?
+  completedAt   DateTime?
+  createdAt     DateTime       @default(now())
+  updatedAt     DateTime       @updatedAt
+
+  claim       OwnershipClaim @relation(fields: [claimId], references: [id], onDelete: Cascade)
+  report      ItemReport     @relation(fields: [reportId], references: [id], onDelete: Cascade)
+  initiatedBy User           @relation("HandoverInitiator", fields: [initiatedById], references: [id], onDelete: Cascade)
+  verifiedBy  User?          @relation("HandoverVerifier", fields: [verifiedById], references: [id], onDelete: SetNull)
+
+  @@index([reportId])
+  @@index([status, expiresAt])
+}
+
+model Notification {
+  id              String           @id @default(uuid())
+  userId          String
+  type            NotificationType
+  title           String
+  message         String
+  relatedReportId String?
+  relatedClaimId  String?
+  isRead          Boolean          @default(false)
+  readAt          DateTime?
+  createdAt       DateTime         @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, isRead, createdAt])
+}
+
+model AuditLog {
+  id         String   @id @default(uuid())
+  actorId    String?
+  action     String
+  entityType String
+  entityId   String
+  metadata   Json?
+  createdAt  DateTime @default(now())
+
+  actor User? @relation(fields: [actorId], references: [id], onDelete: SetNull)
+
+  @@index([entityType, entityId])
+  @@index([actorId, createdAt])
+}
+
