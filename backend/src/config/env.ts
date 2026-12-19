@@ -15,6 +15,10 @@ const envSchema = z.object({
   AI_SERVICE_TIMEOUT_MS: z.coerce.number().int().positive().default(5000),
   AI_BEST_EFFORT_TIMEOUT_MS: z.coerce.number().int().positive().default(1500),
   AI_MODEL_VERSION: z.string().trim().min(1).default('all-MiniLM-L6-v2'),
+  AI_STRICT_MODEL_VERSION: z
+    .enum(['true', 'false'])
+    .default('false')
+    .transform((v) => v === 'true'),
   SUPABASE_URL: z.string().optional(),
   SUPABASE_SERVICE_ROLE_KEY: z.string().optional(),
   SUPABASE_STORAGE_BUCKET: z.string().default('smartfind-item-images'),

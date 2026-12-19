@@ -7,8 +7,14 @@ from fastapi.testclient import TestClient
 # Allow fast validation tests to control startup behavior explicitly; real model tests load MiniLM once.
 os.environ["AI_LOAD_MODEL_ON_STARTUP"] = "false"
 
+from app.config import _default_model_version
 from app.evaluation import evaluate_retrieval
 from app.main import app, load_minilm_model, model_state
+
+
+def test_default_model_version_tracks_model_name() -> None:
+    assert _default_model_version("sentence-transformers/all-MiniLM-L6-v2") == "all-MiniLM-L6-v2"
+    assert _default_model_version("BAAI/bge-small-en-v1.5") == "bge-small-en-v1.5"
 
 
 def test_embed_rejects_empty_and_invalid_inputs() -> None:

@@ -1,6 +1,16 @@
 import { env } from '../config/env.js';
 import { AppError, Errors } from '../lib/errors.js';
 
+export interface AiHealthResponse {
+  status: string;
+  service: string;
+  model_name: string;
+  model_version: string;
+  model_loaded: boolean;
+  device: string;
+  embedding_dimension: number;
+}
+
 export interface EmbedResponse {
   model_version: string;
   device: string;
@@ -14,6 +24,33 @@ export interface SimilarityResponse {
   device: string;
   scores: number[];
   raw_cosines: number[];
+}
+
+export async function fetchAiHealth(
+  timeoutMs = Math.min(env.AI_SERVICE_TIMEOUT_MS, 2000)
+): Promise<AiHealthResponse> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+
+  try {
+    const response = await fetch(`${env.AI_SERVICE_URL}/health`, {
+      method: 'GET',
+      signal: controller.signal,
+    });
+
+    if (!response.ok) {
+      throw Errors.serviceUnavailable(`AI health check returned HTTP ${response.status}`);
+    }
+
+    return (await response.json()) as AiHealthResponse;
+  } catch (err) {
+    if (err instanceof AppError) {
+      throw err;
+    }
+    throw Errors.serviceUnavailable('AI matching service is currently unavailable');
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 async function postToAiService<T>(

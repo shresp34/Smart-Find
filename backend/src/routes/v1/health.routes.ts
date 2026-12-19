@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { env } from '../../config/env.js';
 import { prisma } from '../../lib/prisma.js';
 import { sendSuccess } from '../../lib/response.js';
+import { fetchAiHealth } from '../../services/aiClient.js';
 
 export const healthRouter = Router();
 
@@ -17,24 +18,30 @@ async function checkDatabase(): Promise<'up' | 'down' | 'unconfigured'> {
   }
 }
 
-async function checkAiService(): Promise<'up' | 'down'> {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), Math.min(env.AI_SERVICE_TIMEOUT_MS, 2000));
+async function checkAiService() {
   try {
-    const response = await fetch(`${env.AI_SERVICE_URL}/health`, {
-      signal: controller.signal,
-    });
-    return response.ok ? 'up' : 'down';
+    const health = await fetchAiHealth(Math.min(env.AI_SERVICE_TIMEOUT_MS, 2000));
+    return {
+      status: 'up' as const,
+      activeVersion: health.model_version,
+      configuredVersion: env.AI_MODEL_VERSION,
+      consistent: health.model_version === env.AI_MODEL_VERSION,
+      modelLoaded: health.model_loaded,
+    };
   } catch {
-    return 'down';
-  } finally {
-    clearTimeout(timer);
+    return {
+      status: 'down' as const,
+      activeVersion: null,
+      configuredVersion: env.AI_MODEL_VERSION,
+      consistent: false,
+      modelLoaded: false,
+    };
   }
 }
 
 healthRouter.get('/health', async (_req, res) => {
-  const [database, aiService] = await Promise.all([checkDatabase(), checkAiService()]);
-  const status = database === 'up' && aiService === 'up' ? 'ok' : 'degraded';
+  const [database, aiCheck] = await Promise.all([checkDatabase(), checkAiService()]);
+  const status = database === 'up' && aiCheck.status === 'up' ? 'ok' : 'degraded';
 
   return sendSuccess(res, {
     status,
@@ -42,8 +49,13 @@ healthRouter.get('/health', async (_req, res) => {
     timestamp: new Date().toISOString(),
     dependencies: {
       database,
-      aiService,
+      aiService: aiCheck.status,
+    },
+    aiModel: {
+      activeVersion: aiCheck.activeVersion,
+      configuredVersion: aiCheck.configuredVersion,
+      consistent: aiCheck.consistent,
+      modelLoaded: aiCheck.modelLoaded,
     },
   });
 });
-

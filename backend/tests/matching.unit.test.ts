@@ -4,6 +4,7 @@ import {
   computeCategoryScore,
   computeDateCompatibility,
   computeLocationScore,
+  computeVersionCheckedCosineSimilarity,
   cosineSimilarity,
   getScoringWeights,
   normalizeReportText,
@@ -89,5 +90,34 @@ describe('Matching Engine Unit Tests', () => {
     });
     expect(explanations.some((e) => e.includes('High text similarity'))).toBe(true);
     expect(explanations.some((e) => e.includes('Exact category match'))).toBe(true);
+  });
+
+  it('prevents cosine similarity across mismatched embedding model versions', () => {
+    const same = computeVersionCheckedCosineSimilarity(
+      { embedding: [1, 0], modelVersion: 'all-MiniLM-L6-v2' },
+      { embedding: [1, 0], modelVersion: 'all-MiniLM-L6-v2' },
+      'all-MiniLM-L6-v2'
+    );
+    expect(same).toEqual({ compatible: true, score: 1 });
+
+    const crossVersion = computeVersionCheckedCosineSimilarity(
+      { embedding: [1, 0], modelVersion: 'all-MiniLM-L6-v2' },
+      { embedding: [1, 0], modelVersion: 'bge-small-en-v1.5' },
+      'bge-small-en-v1.5'
+    );
+    expect(crossVersion.compatible).toBe(false);
+    if (!crossVersion.compatible) {
+      expect(crossVersion.reason).toContain('mismatch');
+    }
+
+    const staleAgainstActive = computeVersionCheckedCosineSimilarity(
+      { embedding: [1, 0], modelVersion: 'all-MiniLM-L6-v2' },
+      { embedding: [1, 0], modelVersion: 'all-MiniLM-L6-v2' },
+      'bge-small-en-v1.5'
+    );
+    expect(staleAgainstActive.compatible).toBe(false);
+    if (!staleAgainstActive.compatible) {
+      expect(staleAgainstActive.reason).toContain('active AI model');
+    }
   });
 });

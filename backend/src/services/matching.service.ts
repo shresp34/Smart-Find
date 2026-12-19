@@ -7,7 +7,7 @@ import {
   serializeReport,
   type ReportWithAuthorAndImages,
 } from '../lib/reportSerializer.js';
-import { requestEmbeddings } from './aiClient.js';
+import { fetchAiHealth, requestEmbeddings } from './aiClient.js';
 import { createNotification } from './notification.service.js';
 
 export const MATCH_DISCLAIMER =
@@ -59,6 +59,29 @@ export function cosineSimilarity(vecA: number[], vecB: number[]): number {
   }
   const cos = dot / (Math.sqrt(normA) * Math.sqrt(normB));
   return Math.max(0, Math.min(1, cos));
+}
+
+export function computeVersionCheckedCosineSimilarity(
+  source: { embedding: number[]; modelVersion: string },
+  target: { embedding: number[]; modelVersion: string },
+  activeModelVersion?: string
+): { compatible: true; score: number } | { compatible: false; reason: string } {
+  if (source.modelVersion !== target.modelVersion) {
+    return {
+      compatible: false,
+      reason: `Skipped candidate: embedding modelVersion mismatch (source=${source.modelVersion}, target=${target.modelVersion})`,
+    };
+  }
+  if (activeModelVersion && source.modelVersion !== activeModelVersion) {
+    return {
+      compatible: false,
+      reason: `Skipped candidate: embedding modelVersion (${source.modelVersion}) does not match active AI model (${activeModelVersion})`,
+    };
+  }
+  return {
+    compatible: true,
+    score: cosineSimilarity(source.embedding, target.embedding),
+  };
 }
 
 export function computeCategoryScore(a: ItemCategory, b: ItemCategory): number {
@@ -201,12 +224,34 @@ export function getScoringWeights() {
   };
 }
 
+export async function resolveActiveAiModelVersion(timeoutMs?: number): Promise<string> {
+  const health = await fetchAiHealth(timeoutMs);
+  if (!health.model_loaded || !health.model_version?.trim()) {
+    throw Errors.serviceUnavailable('AI embedding model is not loaded');
+  }
+
+  const activeVersion = health.model_version.trim();
+  if (activeVersion !== env.AI_MODEL_VERSION) {
+    console.warn(
+      `[SmartFind] AI model version drift detected: backend configured="${env.AI_MODEL_VERSION}", ai-service active="${activeVersion}"`
+    );
+    if (env.AI_STRICT_MODEL_VERSION) {
+      throw Errors.serviceUnavailable(
+        `AI model version mismatch: expected ${env.AI_MODEL_VERSION}, got ${activeVersion}`
+      );
+    }
+  }
+
+  return activeVersion;
+}
+
 async function ensureEmbeddingsForReports(
   reports: Array<
     ItemReport & {
       embedding: { normalizedText: string; modelVersion: string; embedding: number[] } | null;
     }
   >,
+  activeModelVersion: string,
   options: { timeoutMs?: number; maxBatches?: number } = {}
 ): Promise<Map<string, { embedding: number[]; modelVersion: string }>> {
   const result = new Map<string, { embedding: number[]; modelVersion: string }>();
@@ -217,7 +262,7 @@ async function ensureEmbeddingsForReports(
     if (
       report.embedding &&
       report.embedding.normalizedText === normalizedText &&
-      report.embedding.modelVersion === env.AI_MODEL_VERSION &&
+      report.embedding.modelVersion === activeModelVersion &&
       report.embedding.embedding.length > 0
     ) {
       result.set(report.id, {
@@ -244,6 +289,13 @@ async function ensureEmbeddingsForReports(
       batch.map((item) => item.normalizedText),
       options.timeoutMs
     );
+
+    if (embedResponse.model_version !== activeModelVersion) {
+      console.warn(
+        `[SmartFind] Skipping /embed batch: returned model_version="${embedResponse.model_version}" does not match active "/health" version="${activeModelVersion}"`
+      );
+      continue;
+    }
 
     await Promise.all(
       batch.map(async (item, idx) => {
@@ -345,28 +397,40 @@ export async function refreshMatchesForReport(
     }
   }
 
+  const effectiveTimeoutMs =
+    options.timeoutMs ?? (options.bestEffort ? env.AI_BEST_EFFORT_TIMEOUT_MS : undefined);
+
+  let activeModelVersion: string;
   let embeddingsMap: Map<string, { embedding: number[]; modelVersion: string }>;
   try {
+    activeModelVersion = await resolveActiveAiModelVersion(effectiveTimeoutMs);
     embeddingsMap = await ensureEmbeddingsForReports(
       [source, ...dateFiltered.map((entry) => entry.report)],
+      activeModelVersion,
       {
-        timeoutMs: options.timeoutMs ?? (options.bestEffort ? env.AI_BEST_EFFORT_TIMEOUT_MS : undefined),
+        timeoutMs: effectiveTimeoutMs,
         maxBatches: options.maxEmbedBatches,
       }
     );
   } catch (err) {
     if (options.bestEffort) {
-      return { available: false, candidates: [] };
+      return { available: false, candidates: [], skippedIncompatible: [] };
     }
     throw err;
   }
 
   const sourceEmbedding = embeddingsMap.get(source.id);
   if (!sourceEmbedding) {
-    return { available: false, candidates: [] };
+    if (!options.bestEffort) {
+      throw Errors.serviceUnavailable(
+        `Unable to generate source embedding with active AI model (${activeModelVersion})`
+      );
+    }
+    return { available: false, candidates: [], skippedIncompatible: [] };
   }
 
   const weights = getScoringWeights();
+  const skippedIncompatible: Array<{ reportId: string; reason: string }> = [];
   const scored: Array<{
     target: ReportWithAuthorAndImages;
     semanticScore: number;
@@ -380,9 +444,25 @@ export async function refreshMatchesForReport(
 
   for (const entry of dateFiltered) {
     const targetEmbedding = embeddingsMap.get(entry.report.id);
-    if (!targetEmbedding) continue;
+    if (!targetEmbedding) {
+      const reason = entry.report.embedding
+        ? `Skipped candidate: cached embedding (${entry.report.embedding.modelVersion}) incompatible with active model (${activeModelVersion})`
+        : 'Skipped candidate: embedding unavailable';
+      skippedIncompatible.push({ reportId: entry.report.id, reason });
+      continue;
+    }
 
-    const semanticScore = cosineSimilarity(sourceEmbedding.embedding, targetEmbedding.embedding);
+    const simCheck = computeVersionCheckedCosineSimilarity(
+      sourceEmbedding,
+      targetEmbedding,
+      activeModelVersion
+    );
+    if (!simCheck.compatible) {
+      console.warn(`[SmartFind] ${simCheck.reason} (candidate=${entry.report.id})`);
+      skippedIncompatible.push({ reportId: entry.report.id, reason: simCheck.reason });
+      continue;
+    }
+    const semanticScore = simCheck.score;
     const categoryScore = computeCategoryScore(source.category, entry.report.category);
     const locationScore = computeLocationScore(source.location, entry.report.location);
     const totalScore =
@@ -559,7 +639,7 @@ export async function refreshMatchesForReport(
     });
   }
 
-  return { available: true, candidates: persisted };
+  return { available: true, candidates: persisted, skippedIncompatible };
 }
 
 export async function getMatchesForReport(

@@ -9,7 +9,11 @@ vi.mock('../src/lib/prisma.js', () => ({
 }));
 
 const embedCalls: string[][] = [];
+let healthCalls = 0;
 let aiServiceOnline = true;
+let aiModelLoaded = true;
+let activeHealthModelVersion = 'all-MiniLM-L6-v2';
+let activeEmbedModelVersion = 'all-MiniLM-L6-v2';
 
 function deterministicTestVector(text: string): number[] {
   const lower = text.toLowerCase();
@@ -40,6 +44,22 @@ vi.mock('../src/services/aiClient.js', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../src/services/aiClient.js')>();
   return {
     ...actual,
+    fetchAiHealth: vi.fn(async () => {
+      healthCalls += 1;
+      if (!aiServiceOnline) {
+        const { Errors } = await import('../src/lib/errors.js');
+        throw Errors.serviceUnavailable('AI matching service is currently unavailable');
+      }
+      return {
+        status: aiModelLoaded ? 'ok' : 'degraded',
+        service: 'smartfind-ai-service',
+        model_name: `sentence-transformers/${activeHealthModelVersion}`,
+        model_version: activeHealthModelVersion,
+        model_loaded: aiModelLoaded,
+        device: 'cpu',
+        embedding_dimension: 4,
+      };
+    }),
     requestEmbeddings: vi.fn(async (texts: string[]) => {
       if (!aiServiceOnline) {
         const { Errors } = await import('../src/lib/errors.js');
@@ -47,7 +67,7 @@ vi.mock('../src/services/aiClient.js', async (importOriginal) => {
       }
       embedCalls.push(texts);
       return {
-        model_version: 'all-MiniLM-L6-v2',
+        model_version: activeEmbedModelVersion,
         device: 'cpu',
         dimension: 4,
         normalized_texts: texts,
@@ -58,6 +78,7 @@ vi.mock('../src/services/aiClient.js', async (importOriginal) => {
 });
 
 const { createApp } = await import('../src/app.js');
+const { env } = await import('../src/config/env.js');
 
 describe('Phase 2 Express + AI Matching Integration', () => {
   const app = createApp();
@@ -65,7 +86,13 @@ describe('Phase 2 Express + AI Matching Integration', () => {
   beforeEach(() => {
     reset();
     embedCalls.length = 0;
+    healthCalls = 0;
     aiServiceOnline = true;
+    aiModelLoaded = true;
+    activeHealthModelVersion = 'all-MiniLM-L6-v2';
+    activeEmbedModelVersion = 'all-MiniLM-L6-v2';
+    env.AI_MODEL_VERSION = 'all-MiniLM-L6-v2';
+    env.AI_STRICT_MODEL_VERSION = false;
   });
 
   async function registerAndAgent(email: string, name: string) {
@@ -419,5 +446,131 @@ describe('Phase 2 Express + AI Matching Integration', () => {
       .post(`/api/v1/reports/${aliceLostId}/images/upload-url`)
       .send({ fileName: 'x.jpg', mimeType: 'image/jpeg', sizeBytes: 1000 });
     expect(uploadWithdrawn.status).toBe(400);
+  });
+
+  it('verifies AI model versions, handles upgrades and mismatches, avoids repeated embedding/health calls, and guards against cross-version comparisons', async () => {
+    const alice = await registerAndAgent('alice5@campus.edu', 'Alice');
+    const bob = await registerAndAgent('bob5@campus.edu', 'Bob');
+
+    // 1. Matching versions -> /api/v1/health reports consistent: true
+    const healthMatch = await request(app).get('/api/v1/health');
+    expect(healthMatch.status).toBe(200);
+    expect(healthMatch.body.data.aiModel).toEqual({
+      activeVersion: 'all-MiniLM-L6-v2',
+      configuredVersion: 'all-MiniLM-L6-v2',
+      consistent: true,
+      modelLoaded: true,
+    });
+
+    const bobFound = await bob.agent.post('/api/v1/reports').send({
+      type: 'FOUND',
+      title: 'Sony wireless headphones',
+      description: 'Black Sony Bluetooth headset found in library',
+      category: 'ELECTRONICS',
+      location: 'Main Library',
+      occurredAt: '2026-12-12T12:00:00.000Z',
+    });
+    const bobFoundId = bobFound.body.data.id;
+
+    const aliceLost = await alice.agent.post('/api/v1/reports').send({
+      type: 'LOST',
+      title: 'Black Sony headphones',
+      description: 'Lost wireless Bluetooth headphones at the library',
+      category: 'ELECTRONICS',
+      location: 'Main Library',
+      occurredAt: '2026-12-11T12:00:00.000Z',
+    });
+    const aliceLostId = aliceLost.body.data.id;
+
+    // 2. When versions match, repeated refresh performs 1 bounded health check and 0 /embed calls
+    const embedsAfterInit = embedCalls.length;
+    healthCalls = 0;
+    const stableRefresh = await alice.agent.post(`/api/v1/reports/${aliceLostId}/matches/refresh`);
+    expect(stableRefresh.status).toBe(200);
+    expect(healthCalls).toBe(1);
+    expect(embedCalls.length).toBe(embedsAfterInit);
+
+    // 3. Mismatched backend vs AI model version (FastAPI upgraded to v2 while backend env still has v1)
+    activeHealthModelVersion = 'all-MiniLM-L6-v2-v2';
+    activeEmbedModelVersion = 'all-MiniLM-L6-v2-v2';
+
+    const healthMismatch = await request(app).get('/api/v1/health');
+    expect(healthMismatch.body.data.aiModel).toEqual({
+      activeVersion: 'all-MiniLM-L6-v2-v2',
+      configuredVersion: 'all-MiniLM-L6-v2',
+      consistent: false,
+      modelLoaded: true,
+    });
+
+    // Cached v1 embeddings must be invalidated against active v2 and regenerated once
+    const upgradeRefresh = await alice.agent.post(`/api/v1/reports/${aliceLostId}/matches/refresh`);
+    expect(upgradeRefresh.status).toBe(200);
+    expect(embedCalls.length).toBe(embedsAfterInit + 1);
+    expect(upgradeRefresh.body.data[0].modelVersion).toBe('all-MiniLM-L6-v2-v2');
+    expect(state.itemEmbeddings.every((e) => e.modelVersion === 'all-MiniLM-L6-v2-v2')).toBe(true);
+
+    // Subsequent refresh with active v2 reuses v2 cache (no repeated embedding thrash even though env.AI_MODEL_VERSION is stale!)
+    const postUpgradeEmbedCount = embedCalls.length;
+    const steadyV2Refresh = await alice.agent.post(`/api/v1/reports/${aliceLostId}/matches/refresh`);
+    expect(steadyV2Refresh.status).toBe(200);
+    expect(embedCalls.length).toBe(postUpgradeEmbedCount);
+
+    // Strict mode rejects version mismatch with 503
+    env.AI_STRICT_MODEL_VERSION = true;
+    const strictFail = await alice.agent.post(`/api/v1/reports/${aliceLostId}/matches/refresh`);
+    expect(strictFail.status).toBe(503);
+    env.AI_STRICT_MODEL_VERSION = false;
+
+    // 4. Prevent cross-version similarity when /embed returns inconsistent model_version vs /health
+    activeHealthModelVersion = 'bge-small-en-v1.5';
+    activeEmbedModelVersion = 'all-MiniLM-L6-v2-v2'; // mismatched /embed response!
+    // Force only Bob's report to stay un-upgraded while Alice's is simulated incompatible
+    const { refreshMatchesForReport } = await import('../src/services/matching.service.js');
+    const crossVersionResult = await refreshMatchesForReport(aliceLostId, {
+      bestEffort: true,
+      viewer: alice.user,
+    });
+    expect(crossVersionResult.available).toBe(false);
+    expect(crossVersionResult.candidates).toHaveLength(0);
+    // Ensure old v2 embeddings were NOT overwritten with mismatched vectors and no mixed MatchCandidate was written
+    expect(state.itemEmbeddings.every((e) => e.modelVersion === 'all-MiniLM-L6-v2-v2')).toBe(true);
+    expect(state.matchCandidates.some((m) => m.modelVersion === 'bge-small-en-v1.5')).toBe(false);
+
+    // Also test candidate-level skip when source is on active model and a candidate lacks an upgraded embedding
+    activeHealthModelVersion = 'bge-small-en-v1.5';
+    activeEmbedModelVersion = 'bge-small-en-v1.5';
+    // Simulate Bob's report previously cached on v2 and excluded from batch via maxEmbedBatches=0
+    state.itemEmbeddings.find((e) => e.reportId === aliceLostId)!.modelVersion = 'bge-small-en-v1.5';
+    state.itemEmbeddings.find((e) => e.reportId === bobFoundId)!.modelVersion = 'all-MiniLM-L6-v2-v2';
+    const skippedResult = await refreshMatchesForReport(aliceLostId, {
+      bestEffort: false,
+      viewer: alice.user,
+      maxEmbedBatches: 0,
+    });
+    expect(skippedResult.candidates).toHaveLength(0);
+    expect(skippedResult.skippedIncompatible).toHaveLength(1);
+    expect(skippedResult.skippedIncompatible[0].reportId).toBe(bobFoundId);
+
+    // 5. AI service unavailable during version verification (model_loaded=false or offline)
+    aiModelLoaded = false;
+    const unloadedRefresh = await alice.agent.post(`/api/v1/reports/${aliceLostId}/matches/refresh`);
+    expect(unloadedRefresh.status).toBe(503);
+
+    aiServiceOnline = false;
+    const embedsBeforeOffline = embedCalls.length;
+    const offlineRefresh = await alice.agent.post(`/api/v1/reports/${aliceLostId}/matches/refresh`);
+    expect(offlineRefresh.status).toBe(503);
+    expect(embedCalls.length).toBe(embedsBeforeOffline); // /embed was never called when /health failed
+
+    // Report creation still succeeds gracefully when /health fails during version check
+    const offlineCreate = await alice.agent.post('/api/v1/reports').send({
+      type: 'LOST',
+      title: 'Offline test keys',
+      description: 'Lost silver dorm keys while AI service was offline',
+      category: 'KEYS',
+      location: 'Dormitory',
+      occurredAt: '2026-12-13T10:00:00.000Z',
+    });
+    expect(offlineCreate.status).toBe(201);
   });
 });
