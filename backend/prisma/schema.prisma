@@ -172,6 +172,7 @@ model MatchCandidate {
   totalScore     Float
   modelVersion   String
   status         MatchStatus @default(SUGGESTED)
+  notifiedAt     DateTime?
   createdAt      DateTime    @default(now())
   updatedAt      DateTime    @updatedAt
 

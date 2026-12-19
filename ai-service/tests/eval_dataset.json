@@ -1,0 +1,104 @@
+{
+  "candidates": [
+    {
+      "id": "found-1",
+      "title": "Black Sony over-ear wireless headset",
+      "description": "Found dark Sony Bluetooth headphones in a zippered case near the second-floor quiet reading room."
+    },
+    {
+      "id": "found-2",
+      "title": "Apple MacBook USB-C power adapter",
+      "description": "White 67W laptop charger with long USB-C cable left plugged into an outlet in lecture hall B."
+    },
+    {
+      "id": "found-3",
+      "title": "Brown leather bifold wallet",
+      "description": "Discovered a worn tan leather billfold containing a metro pass and debit card outside the student union."
+    },
+    {
+      "id": "found-4",
+      "title": "Blue insulated stainless water bottle",
+      "description": "Navy Hydro Flask bottle covered in astronomy stickers left on the gym bleachers."
+    },
+    {
+      "id": "found-5",
+      "title": "Silver keychain with dorm fob",
+      "description": "Set of three brass house keys and a plastic green RFID tag attached to a metal carabiner."
+    },
+    {
+      "id": "found-6",
+      "title": "Texas Instruments graphing calculator",
+      "description": "TI-84 Plus CE calculator in black slide cover found under desk in Calculus room 204."
+    },
+    {
+      "id": "found-7",
+      "title": "University student identification badge",
+      "description": "Campus ID card inside a clear plastic sleeve on a red lanyard near the library turnstiles."
+    },
+    {
+      "id": "found-8",
+      "title": "Black canvas backpack",
+      "description": "Charcoal Herschel rucksack containing an organic chemistry notebook and umbrella in cafeteria."
+    },
+    {
+      "id": "found-9",
+      "title": "Ray-Ban tortoise eyeglasses",
+      "description": "Prescription reading glasses with spotted brown frames inside a hard black case."
+    },
+    {
+      "id": "found-10",
+      "title": "Grey zip-up hoodie",
+      "description": "Heather gray cotton sweatshirt size medium left on a bench at the science quad."
+    }
+  ],
+  "queries": [
+    {
+      "id": "lost-1",
+      "title": "Lost Sony Bluetooth headphones",
+      "description": "Left my black wireless over-ear headphones in their pouch while studying in the library.",
+      "relevant_candidate_ids": ["found-1"]
+    },
+    {
+      "id": "lost-2",
+      "title": "Missing MacBook charger",
+      "description": "Forgot my white Apple laptop power brick and Type-C cord after class.",
+      "relevant_candidate_ids": ["found-2"]
+    },
+    {
+      "id": "lost-3",
+      "title": "Lost leather wallet",
+      "description": "Dropped a brown leather wallet with transit card and bank card near the cafeteria entrance.",
+      "relevant_candidate_ids": ["found-3"]
+    },
+    {
+      "id": "lost-4",
+      "title": "Misplaced water flask",
+      "description": "Dark blue metal drinking bottle with space stickers left after basketball practice.",
+      "relevant_candidate_ids": ["found-4"]
+    },
+    {
+      "id": "lost-5",
+      "title": "Lost apartment keys and tag",
+      "description": "Bundle of brass keys with a green key fob on a climbing clip.",
+      "relevant_candidate_ids": ["found-5"]
+    },
+    {
+      "id": "lost-6",
+      "title": "TI-84 calculator missing",
+      "description": "Left my graphing calculator after math lecture.",
+      "relevant_candidate_ids": ["found-6"]
+    },
+    {
+      "id": "lost-7",
+      "title": "Lost student ID card",
+      "description": "Campus access ID badge on a red neck strap dropped near the library gates.",
+      "relevant_candidate_ids": ["found-7"]
+    },
+    {
+      "id": "lost-8",
+      "title": "Missing dark bookbag",
+      "description": "Black canvas backpack with chemistry notes inside.",
+      "relevant_candidate_ids": ["found-8"]
+    }
+  ]
+}
