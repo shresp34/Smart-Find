@@ -36,7 +36,15 @@ export function serializeReport(
     status: report.status,
     authorId: report.authorId,
     authorName: report.author.name,
-    images: report.images,
+    images: viewer
+      ? report.images.map((image) => ({
+        id: image.id,
+        mimeType: image.mimeType,
+        sizeBytes: image.sizeBytes,
+        sortOrder: image.sortOrder,
+        url: `/api/v1/reports/${report.id}/images/${image.id}/content`,
+      }))
+      : [],
     createdAt: report.createdAt,
     updatedAt: report.updatedAt,
   };

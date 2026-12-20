@@ -8,6 +8,7 @@ import {
   authorizeReportImageUpload,
   createReport,
   getReportById,
+  getReportImageContent,
   listReports,
   removeReportImage,
   updateReport,
@@ -163,6 +164,24 @@ reportRouter.post(
   }
 );
 
+reportRouter.get(
+  '/reports/:id/images/:imageId/content',
+  requireAuth,
+  validate(imageIdParamSchema, 'params'),
+  async (req, res) => {
+    const image = await getReportImageContent(
+      req.params.id,
+      req.params.imageId
+    );
+
+    res.setHeader('Content-Type', image.mimeType);
+    res.setHeader('Content-Length', image.buffer.length);
+    res.setHeader('Cache-Control', 'private, no-store');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+
+    return res.status(200).send(image.buffer);
+  }
+);
 reportRouter.delete(
   '/reports/:id/images/:imageId',
   requireAuth,

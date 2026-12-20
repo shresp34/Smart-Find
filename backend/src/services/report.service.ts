@@ -8,8 +8,10 @@ import {
   ALLOWED_IMAGE_MIME_TYPES,
   createSignedReportImageUpload,
   deleteStoredImage,
+  getStoredReportImageContent,
   MAX_IMAGE_SIZE_BYTES,
   MAX_IMAGES_PER_REPORT,
+  verifyStoredReportImage,
 } from './storage.service.js';
 
 export interface ListReportsFilter {
@@ -303,10 +305,12 @@ export async function attachReportImage(
   if (input.sizeBytes <= 0 || input.sizeBytes > MAX_IMAGE_SIZE_BYTES) {
     throw Errors.badRequest('Image size must be between 1 byte and 5 MB');
   }
-  if (!input.storagePath.startsWith(`reports/${reportId}/`)) {
-    throw Errors.badRequest('Invalid storagePath for this report');
-  }
-
+  await verifyStoredReportImage(
+    input.storagePath,
+    reportId,
+    input.mimeType,
+    input.sizeBytes
+  );
   const nextSortOrder =
     report.images.length === 0
       ? 0
@@ -348,4 +352,18 @@ export async function removeReportImage(
   await prisma.itemImage.delete({ where: { id: imageId } });
   await deleteStoredImage(image.storagePath);
   return { deleted: true as const };
+}
+export async function getReportImageContent(
+  reportId: string,
+  imageId: string
+) {
+  const image = await prisma.itemImage.findFirst({
+    where: { id: imageId, reportId },
+  });
+
+  if (!image) {
+    throw Errors.notFound('Image not found');
+  }
+
+  return getStoredReportImageContent(image.storagePath, reportId);
 }

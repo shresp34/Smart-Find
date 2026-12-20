@@ -39,14 +39,14 @@ cd backend
 npm run dev
 ```
 
-### 3. AI Service (`http://localhost:8001`)
+### 3. AI Service (`http://localhost:8000`)
 ```bash
 cd ai-service
 python -m venv .venv
 # Windows PowerShell: .venv\Scripts\Activate.ps1
 # macOS/Linux: source .venv/bin/activate
 pip install -r requirements.txt
-uvicorn app.main:app --host 0.0.0.0 --port 8001 --reload
+uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
 ```
 
 ### 4. Frontend (`http://localhost:5173`)

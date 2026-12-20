@@ -8,6 +8,21 @@ vi.mock('../src/lib/prisma.js', () => ({
   prisma: prismaMock,
 }));
 
+vi.mock('../src/services/storage.service.js', async (importOriginal) => {
+  const actual =
+    await importOriginal<typeof import('../src/services/storage.service.js')>();
+
+  return {
+    ...actual,
+    verifyStoredReportImage: vi.fn(async () => undefined),
+    getStoredReportImageContent: vi.fn(async () => ({
+      buffer: Buffer.from('test-image'),
+      mimeType: 'image/jpeg',
+    })),
+    deleteStoredImage: vi.fn(async () => undefined),
+  };
+});
+
 const embedCalls: string[][] = [];
 let healthCalls = 0;
 let aiServiceOnline = true;
@@ -548,8 +563,8 @@ describe('Phase 2 Express + AI Matching Integration', () => {
       maxEmbedBatches: 0,
     });
     expect(skippedResult.candidates).toHaveLength(0);
-    expect(skippedResult.skippedIncompatible).toHaveLength(1);
-    expect(skippedResult.skippedIncompatible[0].reportId).toBe(bobFoundId);
+    expect(skippedResult.skippedIncompatible ?? []).toHaveLength(1);
+    expect((skippedResult.skippedIncompatible ?? [])[0].reportId).toBe(bobFoundId);
 
     // 5. AI service unavailable during version verification (model_loaded=false or offline)
     aiModelLoaded = false;
